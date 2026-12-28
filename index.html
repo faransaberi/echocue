@@ -662,11 +662,12 @@
       <section class="card stack">
         <div class="grid-2">
           <div class="field">
-            <div class="row-between small">
-              <label for="chunk-size">Words per cue</label>
-              <span id="chunk-size-val" class="mono field-val">5 words</span>
-            </div>
-            <input id="chunk-size" type="range" min="3" max="10" step="1" value="5" />
+            <label for="split-mode" class="small">Split script by</label>
+            <select id="split-mode">
+              <option value="sentences">Full sentences (natural flow)</option>
+              <option value="phrases">Natural phrases (sentences + commas)</option>
+              <option value="words">Exact word count (e.g. 5 words)</option>
+            </select>
           </div>
 
           <div class="field">
@@ -675,6 +676,14 @@
               <span id="speech-rate-val" class="mono field-val">1.2×</span>
             </div>
             <input id="speech-rate" type="range" min="0.8" max="1.8" step="0.05" value="1.2" />
+          </div>
+
+          <div id="chunk-size-field" class="field hidden">
+            <div class="row-between small">
+              <label id="chunk-size-label" for="chunk-size">Words per cue</label>
+              <span id="chunk-size-val" class="mono field-val">5 words</span>
+            </div>
+            <input id="chunk-size" type="range" min="3" max="14" step="1" value="5" />
           </div>
 
           <div class="field">
@@ -739,11 +748,6 @@
             <label class="check-row">
               <input id="sound-cues" type="checkbox" />
               <span>Soft audio tick when cue completes</span>
-            </label>
-
-            <label class="check-row">
-              <input id="sentence-breaks" type="checkbox" />
-              <span>Prefer breaking at sentence endings</span>
             </label>
           </div>
         </details>
@@ -858,6 +862,9 @@
         startFromLabel: document.getElementById('start-from-label'),
         btnResetStart: document.getElementById('btn-reset-start'),
 
+        splitMode: document.getElementById('split-mode'),
+        chunkSizeField: document.getElementById('chunk-size-field'),
+        chunkSizeLabel: document.getElementById('chunk-size-label'),
         chunkSize: document.getElementById('chunk-size'),
         chunkSizeVal: document.getElementById('chunk-size-val'),
         speechRate: document.getElementById('speech-rate'),
@@ -872,7 +879,6 @@
         nextDelayVal: document.getElementById('next-delay-val'),
         autoRepeat: document.getElementById('auto-repeat'),
         soundCues: document.getElementById('sound-cues'),
-        sentenceBreaks: document.getElementById('sentence-breaks'),
 
         btnStart: document.getElementById('btn-start'),
         btnStartLabel: document.getElementById('btn-start-label'),
@@ -1098,25 +1104,93 @@
         return { matchedDisplayIndices, ratio, shouldAdvance };
       }
 
-      function buildChunks(scriptText, chunkSize, preferSentenceBreaks) {
-        const words = scriptText.trim().split(/\s+/).filter(Boolean);
+      const ABBREVIATIONS = /^(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|eg|ie|fig|no|vol)\.?$/i;
+
+      function isSentenceEnd(word) {
+        if (!/[.!?]["'”’)\]]*$/.test(word)) return false;
+        const core = word.replace(/["'”’)\]]+$/, '');
+        if (ABBREVIATIONS.test(core)) return false;
+        if (/^[A-Z]\.$/.test(core)) return false;
+        return true;
+      }
+
+      function buildChunks(scriptText, splitMode, chunkSize) {
         const chunks = [];
-        let i = 0;
-        while (i < words.length) {
-          let take = Math.min(chunkSize, words.length - i);
-          if (preferSentenceBreaks && take >= 3) {
-            for (let k = 1; k < take; k++) {
-              if (/[.!?]["'”’)]?$/.test(words[i + k])) {
-                take = k + 1;
-                break;
+        let totalWords = 0;
+
+        if (splitMode === 'words') {
+          const words = scriptText.trim().split(/\s+/).filter(Boolean);
+          totalWords = words.length;
+          for (let i = 0; i < words.length; i += chunkSize) {
+            const slice = words.slice(i, i + chunkSize);
+            chunks.push({ words: slice, text: slice.join(' '), startWordIndex: i });
+          }
+          return { chunks, totalWords };
+        }
+
+        // Split by paragraphs/newlines first so manual line breaks are always respected
+        const paragraphs = scriptText.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+        let wordCursor = 0;
+
+        for (const para of paragraphs) {
+          const words = para.split(/\s+/).filter(Boolean);
+          totalWords += words.length;
+
+          // Group into full sentences first
+          const sentences = [];
+          let current = [];
+          let currentStart = wordCursor;
+
+          for (let i = 0; i < words.length; i++) {
+            current.push(words[i]);
+            if (isSentenceEnd(words[i]) || i === words.length - 1) {
+              sentences.push({ words: current, startWordIndex: currentStart });
+              currentStart += current.length;
+              current = [];
+            }
+          }
+
+          if (splitMode === 'sentences') {
+            for (const s of sentences) {
+              chunks.push({ words: s.words, text: s.words.join(' '), startWordIndex: s.startWordIndex });
+            }
+          } else {
+            // 'phrases': break long sentences at commas/semicolons/dashes or max length
+            const maxLen = Math.max(4, chunkSize);
+            for (const s of sentences) {
+              if (s.words.length <= maxLen) {
+                chunks.push({ words: s.words, text: s.words.join(' '), startWordIndex: s.startWordIndex });
+                continue;
+              }
+              let idx = 0;
+              while (idx < s.words.length) {
+                const remaining = s.words.length - idx;
+                if (remaining <= maxLen) {
+                  const slice = s.words.slice(idx);
+                  chunks.push({ words: slice, text: slice.join(' '), startWordIndex: s.startWordIndex + idx });
+                  break;
+                }
+                // Prefer a comma/semicolon/colon/dash break between 3 words and maxLen + 2
+                let breakLen = -1;
+                const upper = Math.min(remaining - 2, maxLen + 2);
+                for (let k = Math.min(maxLen, upper); k >= 3; k--) {
+                  if (/[,;:—–-]["'”’)\]]*$/.test(s.words[idx + k - 1])) {
+                    breakLen = k;
+                    break;
+                  }
+                }
+                if (breakLen === -1) breakLen = maxLen;
+                const slice = s.words.slice(idx, idx + breakLen);
+                chunks.push({ words: slice, text: slice.join(' '), startWordIndex: s.startWordIndex + idx });
+                idx += breakLen;
               }
             }
           }
-          const slice = words.slice(i, i + take);
-          chunks.push({ words: slice, text: slice.join(' '), startWordIndex: i });
-          i += take;
+
+          wordCursor += words.length;
         }
-        return { chunks, totalWords: words.length };
+
+        return { chunks, totalWords };
       }
 
       function ensureAudioContext() {
@@ -1322,6 +1396,7 @@
       function renderCurrentCueWords() {
         const chunk = app.chunks[app.currentIndex];
         if (!chunk) return;
+        el.currentCueWords.style.fontSize = chunk.words.length > 14 ? '1.3rem' : (chunk.words.length > 9 ? '1.55rem' : '');
         el.currentCueWords.innerHTML = '';
         chunk.words.forEach((word, idx) => {
           const span = document.createElement('span');
@@ -1422,7 +1497,7 @@
           utt.onend = finishSpeaking;
           utt.onerror = finishSpeaking;
 
-          const estimatedMs = Math.max(2200, (chunk.words.length / (2.2 * utt.rate)) * 1000 + 2600);
+          const estimatedMs = Math.max(2500, (chunk.words.length / (1.8 * utt.rate)) * 1000 + 3200);
           app.ttsWatchdogTimer = setTimeout(finishSpeaking, estimatedMs);
 
           try { window.speechSynthesis.speak(utt); } catch (_) { finishSpeaking(); }
@@ -1704,9 +1779,21 @@
         return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       }
 
+      function syncSplitModeUI() {
+        const mode = el.splitMode.value;
+        if (mode === 'sentences') {
+          el.chunkSizeField.classList.add('hidden');
+        } else {
+          el.chunkSizeField.classList.remove('hidden');
+          el.chunkSizeLabel.textContent = mode === 'phrases' ? 'Max words per phrase' : 'Words per cue';
+        }
+      }
+
       function refreshScriptPreview() {
-        const size = parseInt(el.chunkSize.value, 10) || 5;
-        const { chunks, totalWords } = buildChunks(el.scriptInput.value, size, el.sentenceBreaks.checked);
+        syncSplitModeUI();
+        const mode = el.splitMode.value || 'sentences';
+        const size = parseInt(el.chunkSize.value, 10) || (mode === 'phrases' ? 10 : 5);
+        const { chunks, totalWords } = buildChunks(el.scriptInput.value, mode, size);
         app.chunks = chunks;
         app.totalWords = totalWords;
         if (app.startIndex >= chunks.length) app.startIndex = 0;
@@ -1730,7 +1817,7 @@
 
         el.cuePreviewList.innerHTML = '';
         if (!chunks.length) {
-          el.cuePreviewList.innerHTML = '<p class="small muted">Paste a script above to see your 5-word voice cues.</p>';
+          el.cuePreviewList.innerHTML = '<p class="small muted">Paste a script above to see your voice cues.</p>';
           return;
         }
 
@@ -1750,6 +1837,7 @@
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify({
             script: el.scriptInput.value,
+            splitMode: el.splitMode.value,
             chunkSize: el.chunkSize.value,
             speechRate: el.speechRate.value,
             voiceURI: el.voiceSelect.value,
@@ -1759,7 +1847,6 @@
             nextDelay: el.nextDelay.value,
             autoRepeat: el.autoRepeat.value,
             soundCues: el.soundCues.checked,
-            sentenceBreaks: el.sentenceBreaks.checked,
           }));
         } catch (_) {}
       }
@@ -1770,6 +1857,9 @@
           if (!raw) { el.scriptInput.value = SAMPLE_SCRIPT; return; }
           const d = JSON.parse(raw);
           el.scriptInput.value = typeof d.script === 'string' && d.script.trim() ? d.script : SAMPLE_SCRIPT;
+          if (d.splitMode && ['sentences', 'phrases', 'words'].includes(d.splitMode)) {
+            el.splitMode.value = d.splitMode;
+          }
           if (d.chunkSize) el.chunkSize.value = d.chunkSize;
           if (d.speechRate) el.speechRate.value = d.speechRate;
           if (d.voiceURI) app.selectedVoiceURI = d.voiceURI;
@@ -1779,7 +1869,6 @@
           if (d.nextDelay) el.nextDelay.value = d.nextDelay;
           if (d.autoRepeat) el.autoRepeat.value = d.autoRepeat;
           if (typeof d.soundCues === 'boolean') el.soundCues.checked = d.soundCues;
-          if (typeof d.sentenceBreaks === 'boolean') el.sentenceBreaks.checked = d.sentenceBreaks;
         } catch (_) {
           el.scriptInput.value = SAMPLE_SCRIPT;
         }
@@ -1861,8 +1950,18 @@
       }
 
       el.scriptInput.addEventListener('input', refreshScriptPreview);
+      el.splitMode.addEventListener('change', () => {
+        if (el.splitMode.value === 'phrases' && parseInt(el.chunkSize.value, 10) < 8) {
+          el.chunkSize.value = '10';
+          syncSliderLabels();
+        } else if (el.splitMode.value === 'words' && parseInt(el.chunkSize.value, 10) > 8) {
+          el.chunkSize.value = '5';
+          syncSliderLabels();
+        }
+        app.startIndex = 0;
+        refreshScriptPreview();
+      });
       el.chunkSize.addEventListener('input', () => { syncSliderLabels(); refreshScriptPreview(); });
-      el.sentenceBreaks.addEventListener('change', refreshScriptPreview);
       [el.speechRate, el.echoGuard, el.matchThreshold, el.nextDelay].forEach((i) => i.addEventListener('input', () => { syncSliderLabels(); saveSettings(); }));
       [el.voiceSelect, el.listenMode, el.autoRepeat, el.soundCues].forEach((i) => i.addEventListener('change', saveSettings));
 
