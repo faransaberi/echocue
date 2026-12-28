@@ -1,0 +1,25 @@
+{
+  "name": "EchoCue — Voice Teleprompter",
+  "short_name": "EchoCue",
+  "description": "Hands-free voice-prompted teleprompter that reads your script aloud and advances as you speak.",
+  "start_url": "/echocue/",
+  "scope": "/echocue/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

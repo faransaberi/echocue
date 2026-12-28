@@ -3,11 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="EchoCue" />
-  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <title>EchoCue — Voice-Prompted Teleprompter</title>
   <meta name="description" content="Hands-free voice-prompted teleprompter that speaks 5 words aloud, listens for you to say them, and advances through your entire script automatically." />
   <style>
@@ -619,9 +623,14 @@
         <h1 class="header-title">EchoCue</h1>
         <p class="header-sub">Voice-prompted teleprompter — eyes on the camera</p>
       </div>
-      <div class="status-pill">
-        <span id="header-dot" class="dot"></span>
-        <span id="header-state-text">Ready</span>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <button id="btn-install" type="button" class="btn-sm hidden" style="background:var(--primary);color:var(--primary-fg);border-color:var(--primary);">
+          Install App
+        </button>
+        <div class="status-pill">
+          <span id="header-dot" class="dot"></span>
+          <span id="header-state-text">Ready</span>
+        </div>
       </div>
     </header>
 
@@ -2008,6 +2017,35 @@
       syncSliderLabels();
       refreshScriptPreview();
       if (!SpeechRecognitionAPI && el.listenMode.value === 'stt') el.listenMode.value = 'vad';
+
+      // PWA Service Worker & Native Install Prompt
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+
+      const btnInstall = document.getElementById('btn-install');
+      let deferredInstallPrompt = null;
+
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        if (btnInstall) btnInstall.classList.remove('hidden');
+      });
+
+      if (btnInstall) {
+        btnInstall.addEventListener('click', async () => {
+          if (!deferredInstallPrompt) return;
+          deferredInstallPrompt.prompt();
+          try { await deferredInstallPrompt.userChoice; } catch (_) {}
+          deferredInstallPrompt = null;
+          btnInstall.classList.add('hidden');
+        });
+      }
+
+      window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        if (btnInstall) btnInstall.classList.add('hidden');
+      });
     })();
   </script>
 </body>
