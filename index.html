@@ -905,6 +905,8 @@
       const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition || null;
       const hasTTS = 'speechSynthesis' in window;
 
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
       const app = {
         state: 'IDLE',
         token: 0,
@@ -930,6 +932,8 @@
         vadLastLoudAt: 0,
         wakeLock: null,
         matchedWordIndices: new Set(),
+        cueAccumulatedText: '',
+        sttHeardSpeech: false,
       };
 
       const CONTRACTIONS = {
@@ -1277,6 +1281,10 @@
       function stopRecognitionNow() {
         if (app.recognition) {
           try {
+            app.recognition.onaudiostart = null;
+            app.recognition.onsoundstart = null;
+            app.recognition.onspeechstart = null;
+            app.recognition.onspeechend = null;
             app.recognition.onresult = null;
             app.recognition.onerror = null;
             app.recognition.onend = null;
@@ -1362,6 +1370,7 @@
       function runCue(index, isDirectUserGesture = false) {
         clearAllTimers();
         stopRecognitionNow();
+        el.micLevelBar.style.width = '0%';
         app.token += 1;
         const myToken = app.token;
 
@@ -1372,6 +1381,8 @@
 
         app.currentIndex = Math.max(0, index);
         app.matchedWordIndices = new Set();
+        app.cueAccumulatedText = '';
+        app.sttHeardSpeech = false;
         app.vadHasSpoken = false;
 
         const chunk = app.chunks[app.currentIndex];
@@ -1450,11 +1461,13 @@
 
         const mode = el.listenMode.value;
         if (mode === 'manual') {
+          stopMicAnalyser();
           el.liveTranscript.innerHTML = '<span class="muted">Manual mode — tap <strong>Next</strong> after you say the line.</span>';
           return;
         }
 
         if (mode === 'vad') {
+          stopRecognitionNow();
           app.vadHasSpoken = false;
           el.liveTranscript.innerHTML = '<span class="muted"><em>Listening for your voice…</em></span>';
           startMicAnalyser().then((ok) => {
@@ -1474,6 +1487,9 @@
           });
           return;
         }
+
+        // CRITICAL for mobile: release any getUserMedia stream so SpeechRecognition has exclusive mic access!
+        stopMicAnalyser();
 
         if (!SpeechRecognitionAPI) {
           showBanner('This browser does not support Web Speech Recognition. Switch to Voice Pace (works on any browser with a mic) or Manual.', [
@@ -1499,7 +1515,7 @@
           return;
         }
 
-        el.liveTranscript.innerHTML = '<span class="muted"><em>Listening for your words…</em></span>';
+        el.liveTranscript.innerHTML = '<span class="muted"><em>Opening speech recognizer…</em></span>';
         launchSpeechRecognition(myToken);
       }
 
@@ -1509,18 +1525,49 @@
 
         const rec = new SpeechRecognitionAPI();
         app.recognition = rec;
-        rec.continuous = true;
+        // On iOS Safari, continuous=true frequently stalls after one phrase; restarting cleanly on end is much more reliable.
+        rec.continuous = !isIOS;
         rec.interimResults = true;
         rec.maxAlternatives = 3;
 
         const voiceObj = app.voices.find((v) => v.voiceURI === el.voiceSelect.value);
-        rec.lang = (voiceObj && voiceObj.lang) || 'en-US';
+        const rawLang = (voiceObj && voiceObj.lang) || navigator.language || 'en-US';
+        rec.lang = rawLang.replace(/_/g, '-');
 
-        let accumulatedFinal = '';
+        let sessionFinal = '';
+
+        rec.onaudiostart = () => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          el.micLevelBar.style.width = '18%';
+          if (!app.cueAccumulatedText) {
+            el.liveTranscript.innerHTML = '<span class="muted"><em>Mic active — say your line now…</em></span>';
+          }
+        };
+
+        rec.onsoundstart = () => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          el.micLevelBar.style.width = '55%';
+        };
+
+        rec.onspeechstart = () => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          app.sttHeardSpeech = true;
+          el.micLevelBar.style.width = '88%';
+          clearTimeout(app.autoRepeatTimer);
+          if (!app.cueAccumulatedText) {
+            el.liveTranscript.innerHTML = '<span style="color:var(--success);"><em>Hearing speech…</em></span>';
+          }
+        };
+
+        rec.onspeechend = () => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          el.micLevelBar.style.width = '20%';
+        };
 
         rec.onresult = (event) => {
           if (myToken !== app.token || app.state !== 'LISTENING') return;
           clearTimeout(app.autoRepeatTimer);
+          el.micLevelBar.style.width = '80%';
 
           let interim = '';
           let newFinal = '';
@@ -1532,8 +1579,12 @@
             else { interim += res[0].transcript + ' '; }
           }
 
-          if (newFinal) accumulatedFinal += newFinal;
-          const combined = (accumulatedFinal + interim).trim();
+          if (newFinal) {
+            sessionFinal += newFinal;
+            app.cueAccumulatedText = (app.cueAccumulatedText + ' ' + newFinal).trim();
+          }
+
+          const combined = (app.cueAccumulatedText + ' ' + interim).trim();
           if (combined) el.liveTranscript.textContent = `"${combined}"`;
 
           const chunk = app.chunks[app.currentIndex];
@@ -1544,7 +1595,8 @@
           const latest = event.results[event.results.length - 1];
           if (latest && latest.length > 1 && !bestEval.shouldAdvance) {
             for (let alt = 1; alt < latest.length; alt++) {
-              const altEval = evaluateTranscriptMatch(chunk.words, (accumulatedFinal + latest[alt].transcript).trim(), threshold, latest.isFinal);
+              const altCombined = (app.cueAccumulatedText + ' ' + latest[alt].transcript).trim();
+              const altEval = evaluateTranscriptMatch(chunk.words, altCombined, threshold, latest.isFinal);
               if (altEval.shouldAdvance || altEval.matchedDisplayIndices.size > bestEval.matchedDisplayIndices.size) {
                 bestEval = altEval;
                 if (bestEval.shouldAdvance) break;
@@ -1559,12 +1611,24 @@
 
         rec.onerror = (event) => {
           if (myToken !== app.token || app.state !== 'LISTENING') return;
-          if (event.error === 'no-speech' || event.error === 'aborted') return;
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          el.micLevelBar.style.width = '0%';
+          const err = event.error;
+          if (err === 'no-speech' || err === 'aborted') return;
+
+          if (err === 'not-allowed' || err === 'service-not-allowed') {
             stopRecognitionNow();
-            showBanner('Microphone permission was denied. Allow mic access in your browser settings and tap Repeat.', [
+            showBanner('Speech recognition permission was blocked by this browser. Allow microphone/speech access, or switch to Voice Pace.', [
               {
-                text: 'Switch to Manual',
+                text: 'Switch to Voice Pace',
+                onClick: () => {
+                  el.listenMode.value = 'vad';
+                  hideBanner();
+                  renderStageMeta();
+                  startListening(app.token);
+                },
+              },
+              {
+                text: 'Use Manual',
                 onClick: () => {
                   el.listenMode.value = 'manual';
                   hideBanner();
@@ -1573,20 +1637,38 @@
                 },
               },
             ]);
+            el.liveTranscript.innerHTML = `<span style="color:var(--error);">Speech recognition blocked (${err}).</span>`;
+          } else {
+            // Surface audio-capture, network, language-not-supported, etc.
+            el.liveTranscript.innerHTML = `<span style="color:var(--warning);">Speech error: ${err} — retrying…</span>`;
+            if (err === 'audio-capture' || err === 'network') {
+              showBanner(`Browser speech recognition reported "${err}". If it keeps failing on this device, Voice Pace works 100% locally using your mic.`, [
+                {
+                  text: 'Switch to Voice Pace',
+                  onClick: () => {
+                    el.listenMode.value = 'vad';
+                    hideBanner();
+                    renderStageMeta();
+                    startListening(app.token);
+                  },
+                },
+              ]);
+            }
           }
         };
 
         rec.onend = () => {
+          el.micLevelBar.style.width = '0%';
           if (myToken !== app.token || app.state !== 'LISTENING') return;
           app.sttRestartTimer = setTimeout(() => {
             if (myToken === app.token && app.state === 'LISTENING') launchSpeechRecognition(myToken);
-          }, 160);
+          }, 180);
         };
 
         try { rec.start(); } catch (_) {
           app.sttRestartTimer = setTimeout(() => {
             if (myToken === app.token && app.state === 'LISTENING') launchSpeechRecognition(myToken);
-          }, 250);
+          }, 260);
         }
       }
 
@@ -1718,7 +1800,7 @@
         requestWakeLock();
         el.setupView.classList.add('hidden');
         el.stageView.classList.remove('hidden');
-        if (el.listenMode.value !== 'manual') startMicAnalyser();
+        if (el.listenMode.value === 'vad') startMicAnalyser();
         runCue(app.startIndex, true);
       }
 
