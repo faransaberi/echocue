@@ -673,8 +673,8 @@
           <div class="field">
             <label for="split-mode" class="small">Split script by</label>
             <select id="split-mode">
-              <option value="sentences">Full sentences (natural flow)</option>
-              <option value="phrases">Natural phrases (sentences + commas)</option>
+              <option value="smart">Smart sentences &amp; commas (recommended)</option>
+              <option value="sentences">Full sentences (merges short lines)</option>
               <option value="words">Exact word count (e.g. 5 words)</option>
             </select>
           </div>
@@ -730,10 +730,10 @@
             <div class="field">
               <div class="row-between small">
                 <label for="match-threshold" class="muted">Word match strictness</label>
-                <span id="match-threshold-val" class="mono">75%</span>
+                <span id="match-threshold-val" class="mono">55%</span>
               </div>
-              <input id="match-threshold" type="range" min="55" max="95" step="5" value="75" />
-              <span class="small muted">Lower = more forgiving of accents &amp; STT typos.</span>
+              <input id="match-threshold" type="range" min="35" max="90" step="5" value="55" />
+              <span class="small muted">Lower = relaxed &amp; never gets stuck on missed words.</span>
             </div>
 
             <div class="field">
@@ -938,6 +938,7 @@
         advanceTimer: null,
         autoRepeatTimer: null,
         sttRestartTimer: null,
+        lenientAdvanceTimer: null,
         audioCtx: null,
         micStream: null,
         analyser: null,
@@ -1064,32 +1065,38 @@
         return false;
       }
 
+      const FILLER_WORDS = new Set([
+        'a', 'an', 'the', 'to', 'of', 'in', 'on', 'at', 'is', 'it', 'be', 'or', 'and', 'so', 'that', 'this', 'um', 'uh'
+      ]);
+
       function evaluateTranscriptMatch(cueWords, transcript, thresholdRatio, isFinal) {
         const spokenTokens = normalizeTokenList(transcript);
-        if (!spokenTokens.length) return { matchedDisplayIndices: new Set(), ratio: 0, shouldAdvance: false };
+        if (!spokenTokens.length) {
+          return { matchedDisplayIndices: new Set(), ratio: 0, spokenCount: 0, expectedCount: cueWords.length, shouldAdvance: false };
+        }
 
         const validExpected = [];
         cueWords.forEach((word, displayIdx) => {
           normalizeTokenList(word).forEach((t) => {
-            if (t) validExpected.push({ token: t, displayIdx });
+            if (t) validExpected.push({ token: t, displayIdx, isContent: !FILLER_WORDS.has(t) });
           });
         });
 
         if (!validExpected.length) {
-          return { matchedDisplayIndices: new Set(cueWords.map((_, i) => i)), ratio: 1, shouldAdvance: true };
+          return { matchedDisplayIndices: new Set(cueWords.map((_, i) => i)), ratio: 1, spokenCount: spokenTokens.length, expectedCount: 1, shouldAdvance: true };
         }
 
-        const recentSpoken = spokenTokens.slice(-Math.max(validExpected.length * 3, 15));
+        const recentSpoken = spokenTokens.slice(-Math.max(validExpected.length * 3, 18));
         let bestMatched = new Set();
-        let bestLastMatched = false;
+        let bestNearEndMatched = false;
 
-        const maxStart = Math.max(0, recentSpoken.length - validExpected.length);
+        const maxStart = Math.max(0, recentSpoken.length - Math.min(validExpected.length, 6));
         for (let startPos = 0; startPos <= maxStart; startPos++) {
           const matchedExp = new Set();
           let sCursor = startPos;
           for (let eIdx = 0; eIdx < validExpected.length; eIdx++) {
             const expTok = validExpected[eIdx].token;
-            const limit = Math.min(recentSpoken.length, sCursor + 5);
+            const limit = Math.min(recentSpoken.length, sCursor + 7);
             for (let j = sCursor; j < limit; j++) {
               if (singleWordsMatch(expTok, recentSpoken[j])) {
                 matchedExp.add(eIdx);
@@ -1098,22 +1105,45 @@
               }
             }
           }
-          const lastMatched = matchedExp.has(validExpected.length - 1);
-          if (matchedExp.size > bestMatched.size || (matchedExp.size === bestMatched.size && lastMatched && !bestLastMatched)) {
+          const lastIdx = validExpected.length - 1;
+          const nearEnd = matchedExp.has(lastIdx) || (lastIdx >= 1 && matchedExp.has(lastIdx - 1));
+          if (matchedExp.size > bestMatched.size || (matchedExp.size === bestMatched.size && nearEnd && !bestNearEndMatched)) {
             bestMatched = matchedExp;
-            bestLastMatched = lastMatched;
+            bestNearEndMatched = nearEnd;
           }
         }
 
         const matchedDisplayIndices = new Set();
         bestMatched.forEach((eIdx) => matchedDisplayIndices.add(validExpected[eIdx].displayIdx));
-        const ratio = bestMatched.size / validExpected.length;
-        const allMatched = bestMatched.size === validExpected.length;
-        const shouldAdvance = allMatched || (ratio >= thresholdRatio && bestLastMatched) || (isFinal && ratio >= thresholdRatio);
-        return { matchedDisplayIndices, ratio, shouldAdvance };
+
+        // Score using BOTH total ratio and content-word ratio (so missed "the"/"a"/"to" never stalls you!)
+        const rawRatio = bestMatched.size / validExpected.length;
+        const contentIndices = validExpected.map((e, i) => (e.isContent ? i : -1)).filter((i) => i >= 0);
+        let contentMatched = 0;
+        contentIndices.forEach((i) => { if (bestMatched.has(i)) contentMatched++; });
+        const contentRatio = contentIndices.length > 0 ? contentMatched / contentIndices.length : rawRatio;
+        const effectiveRatio = Math.max(rawRatio, contentRatio);
+
+        const allMatched = bestMatched.size === validExpected.length || (contentIndices.length > 0 && contentMatched === contentIndices.length);
+        const lenientFinalThreshold = Math.max(0.35, thresholdRatio - 0.15);
+
+        const shouldAdvance =
+          allMatched ||
+          (effectiveRatio >= thresholdRatio && bestNearEndMatched) ||
+          (effectiveRatio >= Math.min(0.9, thresholdRatio + 0.18)) ||
+          (isFinal && effectiveRatio >= lenientFinalThreshold);
+
+        return {
+          matchedDisplayIndices,
+          ratio: effectiveRatio,
+          spokenCount: spokenTokens.length,
+          expectedCount: validExpected.length,
+          shouldAdvance,
+        };
       }
 
       const ABBREVIATIONS = /^(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|eg|ie|fig|no|vol)\.?$/i;
+      const SOFT_BREAK_WORDS = new Set(['and', 'but', 'because', 'so', 'when', 'while', 'which', 'that', 'then', 'instead', 'where']);
 
       function isSentenceEnd(word) {
         if (!/[.!?]["'”’)\]]*$/.test(word)) return false;
@@ -1121,6 +1151,63 @@
         if (ABBREVIATIONS.test(core)) return false;
         if (/^[A-Z]\.$/.test(core)) return false;
         return true;
+      }
+
+      function isClauseBreak(word) {
+        return /[,;:—–]["'”’)\]]*$/.test(word) || word === '—' || word === '–' || word === '-';
+      }
+
+      function mergeShortSegments(segments, minWords = 4, maxMergedWords = 14) {
+        if (segments.length <= 1) return segments;
+        const merged = [];
+        let i = 0;
+        while (i < segments.length) {
+          let cur = { words: [...segments[i].words], startWordIndex: segments[i].startWordIndex };
+          // If this chunk is too short (e.g. 1-3 words), glue the next chunk(s) onto it
+          while (cur.words.length < minWords && i + 1 < segments.length && cur.words.length + segments[i + 1].words.length <= maxMergedWords) {
+            i += 1;
+            cur.words.push(...segments[i].words);
+          }
+          merged.push(cur);
+          i += 1;
+        }
+        // If the very last chunk is still tiny (1-3 words), merge it back into the previous chunk
+        if (merged.length >= 2 && merged[merged.length - 1].words.length < minWords) {
+          const last = merged[merged.length - 1];
+          const prev = merged[merged.length - 2];
+          if (prev.words.length + last.words.length <= maxMergedWords + 2) {
+            prev.words.push(...last.words);
+            merged.pop();
+          }
+        }
+        return merged;
+      }
+
+      function splitLongClause(segment, maxWords = 12) {
+        if (segment.words.length <= maxWords) return [segment];
+        const out = [];
+        let idx = 0;
+        while (idx < segment.words.length) {
+          const remaining = segment.words.length - idx;
+          if (remaining <= maxWords) {
+            out.push({ words: segment.words.slice(idx), startWordIndex: segment.startWordIndex + idx });
+            break;
+          }
+          // Try breaking right before a natural conjunction (and/but/because/so...) around 5..maxWords
+          let breakLen = -1;
+          const targetMin = Math.max(4, Math.floor(maxWords * 0.5));
+          for (let k = Math.min(maxWords, remaining - 3); k >= targetMin; k--) {
+            const nextWord = segment.words[idx + k].toLowerCase().replace(/[^a-z]/g, '');
+            if (SOFT_BREAK_WORDS.has(nextWord)) {
+              breakLen = k;
+              break;
+            }
+          }
+          if (breakLen === -1) breakLen = Math.min(maxWords, Math.ceil(remaining / 2));
+          out.push({ words: segment.words.slice(idx, idx + breakLen), startWordIndex: segment.startWordIndex + idx });
+          idx += breakLen;
+        }
+        return out;
       }
 
       function buildChunks(scriptText, splitMode, chunkSize) {
@@ -1137,7 +1224,6 @@
           return { chunks, totalWords };
         }
 
-        // Split by paragraphs/newlines first so manual line breaks are always respected
         const paragraphs = scriptText.split(/\n+/).map((p) => p.trim()).filter(Boolean);
         let wordCursor = 0;
 
@@ -1145,55 +1231,35 @@
           const words = para.split(/\s+/).filter(Boolean);
           totalWords += words.length;
 
-          // Group into full sentences first
-          const sentences = [];
+          // Step 1: Split on sentence endings (and commas/semicolons/dashes in 'smart' mode)
+          const rawSegments = [];
           let current = [];
           let currentStart = wordCursor;
 
           for (let i = 0; i < words.length; i++) {
             current.push(words[i]);
-            if (isSentenceEnd(words[i]) || i === words.length - 1) {
-              sentences.push({ words: current, startWordIndex: currentStart });
+            const shouldBreak =
+              isSentenceEnd(words[i]) ||
+              (splitMode === 'smart' && isClauseBreak(words[i])) ||
+              i === words.length - 1;
+
+            if (shouldBreak) {
+              rawSegments.push({ words: current, startWordIndex: currentStart });
               currentStart += current.length;
               current = [];
             }
           }
 
-          if (splitMode === 'sentences') {
-            for (const s of sentences) {
-              chunks.push({ words: s.words, text: s.words.join(' '), startWordIndex: s.startWordIndex });
-            }
-          } else {
-            // 'phrases': break long sentences at commas/semicolons/dashes or max length
-            const maxLen = Math.max(4, chunkSize);
-            for (const s of sentences) {
-              if (s.words.length <= maxLen) {
-                chunks.push({ words: s.words, text: s.words.join(' '), startWordIndex: s.startWordIndex });
-                continue;
-              }
-              let idx = 0;
-              while (idx < s.words.length) {
-                const remaining = s.words.length - idx;
-                if (remaining <= maxLen) {
-                  const slice = s.words.slice(idx);
-                  chunks.push({ words: slice, text: slice.join(' '), startWordIndex: s.startWordIndex + idx });
-                  break;
-                }
-                // Prefer a comma/semicolon/colon/dash break between 3 words and maxLen + 2
-                let breakLen = -1;
-                const upper = Math.min(remaining - 2, maxLen + 2);
-                for (let k = Math.min(maxLen, upper); k >= 3; k--) {
-                  if (/[,;:—–-]["'”’)\]]*$/.test(s.words[idx + k - 1])) {
-                    breakLen = k;
-                    break;
-                  }
-                }
-                if (breakLen === -1) breakLen = maxLen;
-                const slice = s.words.slice(idx, idx + breakLen);
-                chunks.push({ words: slice, text: slice.join(' '), startWordIndex: s.startWordIndex + idx });
-                idx += breakLen;
-              }
-            }
+          // Step 2: Merge tiny 1–3 word chunks with the next chunk so you never stop after 2 words
+          const merged = mergeShortSegments(rawSegments, 4, splitMode === 'smart' ? 13 : 18);
+
+          // Step 3: In 'smart' mode, gently split any comma-less run-on clauses longer than 12 words
+          const finalSegments = splitMode === 'smart'
+            ? merged.flatMap((seg) => splitLongClause(seg, 12))
+            : merged;
+
+          for (const seg of finalSegments) {
+            chunks.push({ words: seg.words, text: seg.words.join(' '), startWordIndex: seg.startWordIndex });
           }
 
           wordCursor += words.length;
@@ -1359,6 +1425,7 @@
         clearTimeout(app.advanceTimer);
         clearTimeout(app.autoRepeatTimer);
         clearTimeout(app.sttRestartTimer);
+        clearTimeout(app.lenientAdvanceTimer);
       }
 
       function stopRecognitionNow() {
@@ -1673,7 +1740,7 @@
 
           const chunk = app.chunks[app.currentIndex];
           if (!chunk) return;
-          const threshold = (parseInt(el.matchThreshold.value, 10) || 75) / 100;
+          const threshold = (parseInt(el.matchThreshold.value, 10) || 55) / 100;
 
           let bestEval = evaluateTranscriptMatch(chunk.words, combined, threshold, hasFinal);
           const latest = event.results[event.results.length - 1];
@@ -1690,7 +1757,24 @@
 
           bestEval.matchedDisplayIndices.forEach((idx) => app.matchedWordIndices.add(idx));
           renderCurrentCueWords();
-          if (bestEval.shouldAdvance) handleCueCompleted(myToken);
+
+          if (bestEval.shouldAdvance) {
+            handleCueCompleted(myToken);
+            return;
+          }
+
+          // Anti-stuck pause safety net: if you spoke most of the line (or matched >= 35%) and pause for ~850ms,
+          // advance smoothly so a quiet/misheard word NEVER traps you.
+          clearTimeout(app.lenientAdvanceTimer);
+          const spokeEnoughWords = bestEval.spokenCount >= Math.max(2, Math.floor(bestEval.expectedCount * 0.65));
+          const matchedEnough = bestEval.ratio >= Math.max(0.35, threshold - 0.2);
+          if (spokeEnoughWords || matchedEnough) {
+            app.lenientAdvanceTimer = setTimeout(() => {
+              if (myToken === app.token && app.state === 'LISTENING') {
+                handleCueCompleted(myToken);
+              }
+            }, 850);
+          }
         };
 
         rec.onerror = (event) => {
@@ -1790,18 +1874,18 @@
 
       function syncSplitModeUI() {
         const mode = el.splitMode.value;
-        if (mode === 'sentences') {
-          el.chunkSizeField.classList.add('hidden');
-        } else {
+        if (mode === 'words') {
           el.chunkSizeField.classList.remove('hidden');
-          el.chunkSizeLabel.textContent = mode === 'phrases' ? 'Max words per phrase' : 'Words per cue';
+          el.chunkSizeLabel.textContent = 'Words per cue';
+        } else {
+          el.chunkSizeField.classList.add('hidden');
         }
       }
 
       function refreshScriptPreview() {
         syncSplitModeUI();
-        const mode = el.splitMode.value || 'sentences';
-        const size = parseInt(el.chunkSize.value, 10) || (mode === 'phrases' ? 10 : 5);
+        const mode = el.splitMode.value || 'smart';
+        const size = parseInt(el.chunkSize.value, 10) || 5;
         const { chunks, totalWords } = buildChunks(el.scriptInput.value, mode, size);
         app.chunks = chunks;
         app.totalWords = totalWords;
@@ -1844,7 +1928,7 @@
 
       function saveSettings() {
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          localStorage.setItem('echocue_state_v2', JSON.stringify({
             script: el.scriptInput.value,
             splitMode: el.splitMode.value,
             chunkSize: el.chunkSize.value,
@@ -1862,11 +1946,24 @@
 
       function loadSettings() {
         try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (!raw) { el.scriptInput.value = SAMPLE_SCRIPT; return; }
-          const d = JSON.parse(raw);
+          const rawV2 = localStorage.getItem('echocue_state_v2');
+          if (!rawV2) {
+            // Migrate saved script from v1 while adopting the new Smart + Relaxed defaults
+            const rawV1 = localStorage.getItem(STORAGE_KEY);
+            if (rawV1) {
+              const old = JSON.parse(rawV1);
+              el.scriptInput.value = typeof old.script === 'string' && old.script.trim() ? old.script : SAMPLE_SCRIPT;
+              if (old.voiceURI) app.selectedVoiceURI = old.voiceURI;
+              if (old.speechRate) el.speechRate.value = old.speechRate;
+              if (old.echoGuard) el.echoGuard.value = old.echoGuard;
+              return;
+            }
+            el.scriptInput.value = SAMPLE_SCRIPT;
+            return;
+          }
+          const d = JSON.parse(rawV2);
           el.scriptInput.value = typeof d.script === 'string' && d.script.trim() ? d.script : SAMPLE_SCRIPT;
-          if (d.splitMode && ['sentences', 'phrases', 'words'].includes(d.splitMode)) {
+          if (d.splitMode && ['smart', 'sentences', 'words'].includes(d.splitMode)) {
             el.splitMode.value = d.splitMode;
           }
           if (d.chunkSize) el.chunkSize.value = d.chunkSize;
