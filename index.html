@@ -1,0 +1,1833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="EchoCue" />
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)" />
+  <title>EchoCue — Voice-Prompted Teleprompter</title>
+  <meta name="description" content="Hands-free voice-prompted teleprompter that speaks 5 words aloud, listens for you to say them, and advances through your entire script automatically." />
+  <style>
+    :root {
+      --bg: #f6f6f3;
+      --card: #ffffff;
+      --surface: #f0f0ec;
+      --border: #e2e2dc;
+      --fg: #141518;
+      --muted: #646873;
+      --primary: #d94e28;
+      --primary-fg: #ffffff;
+      --success: #168a53;
+      --warning: #c87a10;
+      --error: #c9332b;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.03);
+      --radius: 14px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e1014;
+        --card: #161920;
+        --surface: #1d212b;
+        --border: #282d3a;
+        --fg: #f2f4f8;
+        --muted: #939aa8;
+        --primary: #f0643c;
+        --primary-fg: #ffffff;
+        --success: #2dd485;
+        --warning: #f0a732;
+        --error: #f25f58;
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-title {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .header-sub {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .status-pill {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      display: inline-block;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .label-caps {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .small {
+      font-size: 0.78rem;
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Banner */
+    .banner {
+      background: var(--card);
+      border: 1px solid var(--warning);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.82rem;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .banner-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Inputs */
+    textarea {
+      width: 100%;
+      min-height: 138px;
+      resize: vertical;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      padding: 12px;
+      font: inherit;
+      font-size: 0.95rem;
+      line-height: 1.55;
+      outline: none;
+    }
+
+    textarea:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+    }
+
+    select {
+      width: 100%;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      padding: 9px 10px;
+      font: inherit;
+      font-size: 0.85rem;
+      outline: none;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    input[type="checkbox"] {
+      accent-color: var(--primary);
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 560px) {
+      .grid-2 {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-val {
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    details {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    details summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details[open] summary {
+      color: var(--fg);
+      margin-bottom: 14px;
+    }
+
+    /* Buttons */
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: none;
+      transition: opacity 140ms ease, transform 100ms ease, background-color 140ms ease, border-color 140ms ease;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .btn-sm:hover {
+      color: var(--fg);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-radius: 12px;
+      padding: 14px 20px;
+      font-weight: 700;
+      font-size: 0.96rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.94;
+    }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-weight: 600;
+      font-size: 0.88rem;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface);
+    }
+
+    .action-row {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    @media (min-width: 520px) {
+      .action-row {
+        flex-direction: row;
+      }
+      .action-row .btn-primary {
+        flex: 1;
+      }
+    }
+
+    /* Cue preview list */
+    .cue-list {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 6px;
+      max-height: 240px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    @media (min-width: 560px) {
+      .cue-list {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .cue-item {
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.8rem;
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      overflow: hidden;
+    }
+
+    .cue-item:hover {
+      color: var(--fg);
+      border-color: var(--primary);
+    }
+
+    .cue-item.selected {
+      border-color: var(--primary);
+      background: var(--card);
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .cue-num {
+      color: var(--primary);
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .cue-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Live Stage */
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 260ms ease;
+      width: 0%;
+    }
+
+    .stage-card {
+      padding: 22px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    @media (min-width: 560px) {
+      .stage-card {
+        padding: 28px 26px;
+      }
+    }
+
+    .pulse-wrap {
+      position: relative;
+      width: 14px;
+      height: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pulse-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      opacity: 0;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.65; }
+      50% { transform: scale(1.45); opacity: 0.15; }
+      100% { transform: scale(0.95); opacity: 0.65; }
+    }
+
+    .pulse-ring.active {
+      animation: pulseRing 1.5s ease-in-out infinite;
+    }
+
+    .cue-words {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.35;
+      min-height: 76px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      align-content: center;
+      gap: 4px;
+    }
+
+    @media (min-width: 560px) {
+      .cue-words {
+        font-size: 2.3rem;
+      }
+    }
+
+    .word-chip {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 8px;
+      transition: background-color 180ms ease, color 180ms ease, transform 180ms ease;
+    }
+
+    .word-chip.speaking {
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+      color: var(--primary);
+    }
+
+    .word-chip.matched {
+      background: color-mix(in srgb, var(--success) 18%, transparent);
+      color: var(--success);
+      transform: translateY(-1px);
+    }
+
+    .heard-box {
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mic-meter {
+      width: 78px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+
+    .mic-meter-fill {
+      height: 100%;
+      background: var(--success);
+      width: 0%;
+      transition: width 70ms linear;
+    }
+
+    .transcript {
+      margin: 0;
+      font-size: 0.9rem;
+      min-height: 22px;
+      word-break: break-word;
+    }
+
+    .up-next {
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .transport {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .transport button {
+      padding: 14px 6px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+
+    .btn-danger {
+      color: var(--error);
+    }
+
+    .link-btn {
+      background: none;
+      color: var(--primary);
+      text-decoration: underline;
+      padding: 0;
+      font-size: inherit;
+      font-weight: 600;
+    }
+
+    .match-badge {
+      padding: 3px 9px;
+      border-radius: 7px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    kbd {
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+    }
+
+    .desktop-hints {
+      display: none;
+      gap: 10px;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    @media (min-width: 600px) {
+      .desktop-hints {
+        display: flex;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div>
+        <h1 class="header-title">EchoCue</h1>
+        <p class="header-sub">Voice-prompted teleprompter — eyes on the camera</p>
+      </div>
+      <div class="status-pill">
+        <span id="header-dot" class="dot"></span>
+        <span id="header-state-text">Ready</span>
+      </div>
+    </header>
+
+    <!-- Notice Banner -->
+    <div id="compat-banner" class="banner hidden">
+      <div class="banner-top">
+        <span id="compat-message"></span>
+        <button id="compat-dismiss" type="button" class="btn-sm" aria-label="Dismiss">✕</button>
+      </div>
+      <div id="compat-actions" class="banner-actions"></div>
+    </div>
+
+    <!-- ==================== SETUP VIEW ==================== -->
+    <main id="setup-view" class="stack">
+      <section class="card stack">
+        <div class="row-between">
+          <label for="script-input" class="label-caps">Your Script</label>
+          <div style="display:flex;gap:6px;">
+            <button id="btn-load-sample" type="button" class="btn-sm">Load sample</button>
+            <button id="btn-clear-script" type="button" class="btn-sm">Clear</button>
+          </div>
+        </div>
+
+        <textarea
+          id="script-input"
+          placeholder="Paste or type your script here. EchoCue splits it into 5-word cues, reads each cue out loud, and waits for you to say it before moving to the next 5 words..."
+        ></textarea>
+
+        <div class="row-between small muted">
+          <div id="script-stats" class="mono">0 words · 0 cues</div>
+          <div id="start-from-indicator" class="hidden" style="display:flex;align-items:center;gap:6px;color:var(--primary);font-weight:600;">
+            <span id="start-from-label">Starting at cue 1</span>
+            <button id="btn-reset-start" type="button" class="link-btn">Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card stack">
+        <div class="grid-2">
+          <div class="field">
+            <div class="row-between small">
+              <label for="chunk-size">Words per cue</label>
+              <span id="chunk-size-val" class="mono field-val">5 words</span>
+            </div>
+            <input id="chunk-size" type="range" min="3" max="10" step="1" value="5" />
+          </div>
+
+          <div class="field">
+            <div class="row-between small">
+              <label for="speech-rate">Prompt speed</label>
+              <span id="speech-rate-val" class="mono field-val">1.2×</span>
+            </div>
+            <input id="speech-rate" type="range" min="0.8" max="1.8" step="0.05" value="1.2" />
+          </div>
+
+          <div class="field">
+            <label for="voice-select" class="small">Speaker voice</label>
+            <select id="voice-select">
+              <option value="">System default voice</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="listen-mode" class="small">Advance detection</label>
+            <select id="listen-mode">
+              <option value="stt">Word Match (Speech Recognition)</option>
+              <option value="vad">Voice Pace (Mic Silence Detection)</option>
+              <option value="manual">Manual Tap / Spacebar</option>
+            </select>
+          </div>
+        </div>
+
+        <details>
+          <summary>
+            <span>Echo guard &amp; matching sensitivity</span>
+            <span>▾</span>
+          </summary>
+          <div class="grid-2">
+            <div class="field">
+              <div class="row-between small">
+                <label for="echo-guard" class="muted">Echo guard delay</label>
+                <span id="echo-guard-val" class="mono">350 ms</span>
+              </div>
+              <input id="echo-guard" type="range" min="150" max="900" step="50" value="350" />
+              <span class="small muted">Pause after speaker stops before opening mic.</span>
+            </div>
+
+            <div class="field">
+              <div class="row-between small">
+                <label for="match-threshold" class="muted">Word match strictness</label>
+                <span id="match-threshold-val" class="mono">75%</span>
+              </div>
+              <input id="match-threshold" type="range" min="55" max="95" step="5" value="75" />
+              <span class="small muted">Lower = more forgiving of accents &amp; STT typos.</span>
+            </div>
+
+            <div class="field">
+              <div class="row-between small">
+                <label for="next-delay" class="muted">Pause before next cue</label>
+                <span id="next-delay-val" class="mono">250 ms</span>
+              </div>
+              <input id="next-delay" type="range" min="0" max="1000" step="50" value="250" />
+            </div>
+
+            <div class="field">
+              <label for="auto-repeat" class="small muted">Auto-repeat if silent</label>
+              <select id="auto-repeat">
+                <option value="0">Off</option>
+                <option value="6">After 6 seconds</option>
+                <option value="10">After 10 seconds</option>
+                <option value="15">After 15 seconds</option>
+              </select>
+            </div>
+
+            <label class="check-row">
+              <input id="sound-cues" type="checkbox" />
+              <span>Soft audio tick when cue completes</span>
+            </label>
+
+            <label class="check-row">
+              <input id="sentence-breaks" type="checkbox" />
+              <span>Prefer breaking at sentence endings</span>
+            </label>
+          </div>
+        </details>
+      </section>
+
+      <div class="action-row">
+        <button id="btn-start" type="button" class="btn-primary">
+          <span>▶</span>
+          <span id="btn-start-label">Start Voice Prompter</span>
+        </button>
+        <button id="btn-test-voice" type="button" class="btn-secondary">Test Speaker</button>
+      </div>
+
+      <section class="card stack">
+        <div class="row-between">
+          <span class="label-caps">Cue Breakdown (tap any cue to start there)</span>
+          <span id="cue-count-pill" class="mono small muted">0 cues</span>
+        </div>
+        <div id="cue-preview-list" class="cue-list"></div>
+      </section>
+    </main>
+
+    <!-- ==================== STAGE VIEW ==================== -->
+    <main id="stage-view" class="stack hidden">
+      <div class="row-between">
+        <button id="btn-back-edit" type="button" class="btn-secondary" style="padding:8px 13px;font-size:0.82rem;">← Edit Script</button>
+        <div style="text-align:right;">
+          <div id="stage-counter" class="mono small" style="font-weight:700;">Cue 1 / 1</div>
+          <div id="stage-word-counter" class="mono small muted">0 / 0 words</div>
+        </div>
+      </div>
+
+      <div class="progress-track">
+        <div id="stage-progress-bar" class="progress-fill"></div>
+      </div>
+
+      <section class="card stage-card">
+        <div class="row-between">
+          <div style="display:flex;align-items:center;gap:9px;">
+            <div class="pulse-wrap">
+              <span id="stage-ring" class="pulse-ring"></span>
+              <span id="stage-dot" class="dot" style="width:10px;height:10px;position:relative;"></span>
+            </div>
+            <span id="stage-status-label" class="label-caps">Preparing</span>
+          </div>
+          <span id="match-pill" class="mono match-badge">0 / 5 matched</span>
+        </div>
+
+        <div id="current-cue-words" class="cue-words"></div>
+
+        <div class="heard-box">
+          <div class="row-between small">
+            <span class="muted" style="font-weight:600;">Mic hears</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="mic-meter" title="Microphone level">
+                <div id="mic-level-bar" class="mic-meter-fill"></div>
+              </div>
+              <span id="active-mode-tag" class="mono muted">Word Match</span>
+            </div>
+          </div>
+          <p id="live-transcript" class="transcript muted"><em>Waiting for speaker cue to finish…</em></p>
+        </div>
+
+        <div class="up-next">
+          <span class="label-caps" style="flex-shrink:0;">Up next</span>
+          <span id="next-cue-preview" class="cue-text">—</span>
+        </div>
+      </section>
+
+      <section class="transport">
+        <button id="btn-prev" type="button" class="btn-secondary">← Prev</button>
+        <button id="btn-repeat" type="button" class="btn-secondary">↻ Repeat</button>
+        <button id="btn-pause" type="button" class="btn-primary" style="padding:14px 6px;">⏸ Pause</button>
+        <button id="btn-next" type="button" class="btn-secondary">Next →</button>
+      </section>
+
+      <div class="row-between small">
+        <button id="btn-simulate" type="button" class="btn-sm">Simulate saying cue</button>
+        <div class="desktop-hints">
+          <span><kbd>Space</kbd> Next</span>
+          <span><kbd>R</kbd> Repeat</span>
+          <span><kbd>P</kbd> Pause</span>
+        </div>
+        <button id="btn-stop" type="button" class="btn-sm btn-danger">Stop Take</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const SAMPLE_SCRIPT =
+        "Hey everyone, welcome back to the channel. Most people hate using teleprompters because your eyes dart back and forth across the screen. Today we are fixing that completely. Instead of reading text, this app speaks five words out loud, waits for you to say them naturally, and moves straight to the next line.";
+
+      const STORAGE_KEY = 'echocue_state_v1';
+
+      const el = {
+        headerDot: document.getElementById('header-dot'),
+        headerStateText: document.getElementById('header-state-text'),
+        compatBanner: document.getElementById('compat-banner'),
+        compatMessage: document.getElementById('compat-message'),
+        compatActions: document.getElementById('compat-actions'),
+        compatDismiss: document.getElementById('compat-dismiss'),
+
+        setupView: document.getElementById('setup-view'),
+        stageView: document.getElementById('stage-view'),
+
+        scriptInput: document.getElementById('script-input'),
+        btnLoadSample: document.getElementById('btn-load-sample'),
+        btnClearScript: document.getElementById('btn-clear-script'),
+        scriptStats: document.getElementById('script-stats'),
+        startFromIndicator: document.getElementById('start-from-indicator'),
+        startFromLabel: document.getElementById('start-from-label'),
+        btnResetStart: document.getElementById('btn-reset-start'),
+
+        chunkSize: document.getElementById('chunk-size'),
+        chunkSizeVal: document.getElementById('chunk-size-val'),
+        speechRate: document.getElementById('speech-rate'),
+        speechRateVal: document.getElementById('speech-rate-val'),
+        voiceSelect: document.getElementById('voice-select'),
+        listenMode: document.getElementById('listen-mode'),
+        echoGuard: document.getElementById('echo-guard'),
+        echoGuardVal: document.getElementById('echo-guard-val'),
+        matchThreshold: document.getElementById('match-threshold'),
+        matchThresholdVal: document.getElementById('match-threshold-val'),
+        nextDelay: document.getElementById('next-delay'),
+        nextDelayVal: document.getElementById('next-delay-val'),
+        autoRepeat: document.getElementById('auto-repeat'),
+        soundCues: document.getElementById('sound-cues'),
+        sentenceBreaks: document.getElementById('sentence-breaks'),
+
+        btnStart: document.getElementById('btn-start'),
+        btnStartLabel: document.getElementById('btn-start-label'),
+        btnTestVoice: document.getElementById('btn-test-voice'),
+        cueCountPill: document.getElementById('cue-count-pill'),
+        cuePreviewList: document.getElementById('cue-preview-list'),
+
+        btnBackEdit: document.getElementById('btn-back-edit'),
+        stageCounter: document.getElementById('stage-counter'),
+        stageWordCounter: document.getElementById('stage-word-counter'),
+        stageProgressBar: document.getElementById('stage-progress-bar'),
+        stageRing: document.getElementById('stage-ring'),
+        stageDot: document.getElementById('stage-dot'),
+        stageStatusLabel: document.getElementById('stage-status-label'),
+        matchPill: document.getElementById('match-pill'),
+        currentCueWords: document.getElementById('current-cue-words'),
+        micLevelBar: document.getElementById('mic-level-bar'),
+        activeModeTag: document.getElementById('active-mode-tag'),
+        liveTranscript: document.getElementById('live-transcript'),
+        nextCuePreview: document.getElementById('next-cue-preview'),
+
+        btnPrev: document.getElementById('btn-prev'),
+        btnRepeat: document.getElementById('btn-repeat'),
+        btnPause: document.getElementById('btn-pause'),
+        btnNext: document.getElementById('btn-next'),
+        btnSimulate: document.getElementById('btn-simulate'),
+        btnStop: document.getElementById('btn-stop'),
+      };
+
+      const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+      const hasTTS = 'speechSynthesis' in window;
+
+      const app = {
+        state: 'IDLE',
+        token: 0,
+        chunks: [],
+        totalWords: 0,
+        startIndex: 0,
+        currentIndex: 0,
+        voices: [],
+        selectedVoiceURI: '',
+        utterance: null,
+        recognition: null,
+        ttsWatchdogTimer: null,
+        cooldownTimer: null,
+        advanceTimer: null,
+        autoRepeatTimer: null,
+        sttRestartTimer: null,
+        audioCtx: null,
+        micStream: null,
+        analyser: null,
+        vadRafId: null,
+        vadHasSpoken: false,
+        vadSpeechStartAt: 0,
+        vadLastLoudAt: 0,
+        wakeLock: null,
+        matchedWordIndices: new Set(),
+      };
+
+      const CONTRACTIONS = {
+        "i'm": 'i am', "you're": 'you are', "we're": 'we are', "they're": 'they are',
+        "he's": 'he is', "she's": 'she is', "it's": 'it is', "that's": 'that is',
+        "there's": 'there is', "here's": 'here is', "what's": 'what is', "who's": 'who is',
+        "let's": 'let us', "don't": 'do not', "doesn't": 'does not', "didn't": 'did not',
+        "won't": 'will not', "can't": 'can not', "cannot": 'can not', "couldn't": 'could not',
+        "wouldn't": 'would not', "shouldn't": 'should not', "isn't": 'is not', "aren't": 'are not',
+        "wasn't": 'was not', "weren't": 'were not', "haven't": 'have not', "hasn't": 'has not',
+        "hadn't": 'had not', "i've": 'i have', "you've": 'you have', "we've": 'we have',
+        "they've": 'they have', "i'll": 'i will', "you'll": 'you will', "we'll": 'we will',
+        "they'll": 'they will', "he'll": 'he will', "she'll": 'she will', "it'll": 'it will',
+        "i'd": 'i would', "you'd": 'you would', "we'd": 'we would', "they'd": 'they would',
+        "gonna": 'going to', "wanna": 'want to', "gotta": 'got to', "kinda": 'kind of',
+        "y'all": 'you all', "ain't": 'is not'
+      };
+
+      const NUMBER_WORDS = {
+        '0': 'zero', '1': 'one', '2': 'two', '3': 'three', '4': 'four', '5': 'five',
+        '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine', '10': 'ten',
+        '11': 'eleven', '12': 'twelve', '13': 'thirteen', '14': 'fourteen', '15': 'fifteen',
+        '16': 'sixteen', '17': 'seventeen', '18': 'eighteen', '19': 'nineteen', '20': 'twenty',
+        '30': 'thirty', '40': 'forty', '50': 'fifty', '60': 'sixty', '70': 'seventy',
+        '80': 'eighty', '90': 'ninety', '100': 'hundred', '1000': 'thousand',
+        '1st': 'first', '2nd': 'second', '3rd': 'third', '4th': 'fourth', '5th': 'fifth'
+      };
+
+      const HOMOPHONE_GROUPS = [
+        ['to', 'too', 'two'], ['there', 'their', 'theyre'], ['your', 'youre'],
+        ['for', 'four', 'fore'], ['no', 'know'], ['one', 'won'], ['see', 'sea'],
+        ['be', 'bee'], ['by', 'buy', 'bye'], ['right', 'write', 'rite'],
+        ['here', 'hear'], ['our', 'hour', 'are'], ['then', 'than'], ['new', 'knew'],
+        ['through', 'threw', 'thru'], ['wear', 'where', 'ware'], ['wait', 'weight'],
+        ['week', 'weak'], ['brake', 'break'], ['peace', 'piece'], ['whole', 'hole'],
+        ['wood', 'would'], ['sun', 'son'], ['way', 'weigh'], ['weather', 'whether'],
+        ['which', 'witch'], ['its', 'it'], ['aloud', 'allowed'], ['eye', 'i'],
+        ['eyes', 'ice'], ['hey', 'hay'], ['ok', 'okay'], ['percent', '%']
+      ];
+
+      const HOMOPHONE_MAP = new Map();
+      HOMOPHONE_GROUPS.forEach((group, idx) => group.forEach((w) => HOMOPHONE_MAP.set(w, idx)));
+
+      function normalizeTokenList(rawText) {
+        const cleaned = rawText
+          .toLowerCase()
+          .replace(/[’‘`]/g, "'")
+          .replace(/%/g, ' percent ')
+          .replace(/&/g, ' and ')
+          .replace(/[-—–/]/g, ' ');
+
+        const out = [];
+        for (const part of cleaned.split(/\s+/).filter(Boolean)) {
+          const edge = part.replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '');
+          if (!edge) continue;
+          if (CONTRACTIONS[edge]) {
+            out.push(...CONTRACTIONS[edge].split(' '));
+          } else if (NUMBER_WORDS[edge]) {
+            out.push(NUMBER_WORDS[edge]);
+          } else {
+            const alnum = edge.replace(/[^a-z0-9]/g, '');
+            if (alnum) out.push(NUMBER_WORDS[alnum] || alnum);
+          }
+        }
+        return out;
+      }
+
+      function phoneticKey(w) {
+        if (w.length <= 2) return w;
+        return w
+          .replace(/ph/g, 'f')
+          .replace(/ck/g, 'k')
+          .replace(/c(?=[eiy])/g, 's')
+          .replace(/c/g, 'k')
+          .replace(/q/g, 'k')
+          .replace(/x/g, 'ks')
+          .replace(/z/g, 's')
+          .replace(/(.)\1+/g, '$1')
+          .replace(/e$/, '');
+      }
+
+      function levenshtein(a, b) {
+        if (a === b) return 0;
+        if (!a.length) return b.length;
+        if (!b.length) return a.length;
+        const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+        for (let i = 1; i <= a.length; i++) {
+          let prev = i - 1;
+          dp[0] = i;
+          for (let j = 1; j <= b.length; j++) {
+            const temp = dp[j];
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+            prev = temp;
+          }
+        }
+        return dp[b.length];
+      }
+
+      function singleWordsMatch(expected, spoken) {
+        if (expected === spoken) return true;
+        if (!expected || !spoken) return false;
+        const h1 = HOMOPHONE_MAP.get(expected);
+        if (h1 !== undefined && h1 === HOMOPHONE_MAP.get(spoken)) return true;
+        if (expected.length >= 3 && spoken.length >= 3 && phoneticKey(expected) === phoneticKey(spoken)) return true;
+        if (expected.length >= 4 && spoken.length >= 4) {
+          if ((expected.startsWith(spoken) || spoken.startsWith(expected)) && Math.abs(expected.length - spoken.length) <= 2) {
+            return true;
+          }
+          const dist = levenshtein(expected, spoken);
+          if (1 - dist / Math.max(expected.length, spoken.length) >= 0.72) return true;
+        }
+        return false;
+      }
+
+      function evaluateTranscriptMatch(cueWords, transcript, thresholdRatio, isFinal) {
+        const spokenTokens = normalizeTokenList(transcript);
+        if (!spokenTokens.length) return { matchedDisplayIndices: new Set(), ratio: 0, shouldAdvance: false };
+
+        const validExpected = [];
+        cueWords.forEach((word, displayIdx) => {
+          normalizeTokenList(word).forEach((t) => {
+            if (t) validExpected.push({ token: t, displayIdx });
+          });
+        });
+
+        if (!validExpected.length) {
+          return { matchedDisplayIndices: new Set(cueWords.map((_, i) => i)), ratio: 1, shouldAdvance: true };
+        }
+
+        const recentSpoken = spokenTokens.slice(-Math.max(validExpected.length * 3, 15));
+        let bestMatched = new Set();
+        let bestLastMatched = false;
+
+        const maxStart = Math.max(0, recentSpoken.length - validExpected.length);
+        for (let startPos = 0; startPos <= maxStart; startPos++) {
+          const matchedExp = new Set();
+          let sCursor = startPos;
+          for (let eIdx = 0; eIdx < validExpected.length; eIdx++) {
+            const expTok = validExpected[eIdx].token;
+            const limit = Math.min(recentSpoken.length, sCursor + 5);
+            for (let j = sCursor; j < limit; j++) {
+              if (singleWordsMatch(expTok, recentSpoken[j])) {
+                matchedExp.add(eIdx);
+                sCursor = j + 1;
+                break;
+              }
+            }
+          }
+          const lastMatched = matchedExp.has(validExpected.length - 1);
+          if (matchedExp.size > bestMatched.size || (matchedExp.size === bestMatched.size && lastMatched && !bestLastMatched)) {
+            bestMatched = matchedExp;
+            bestLastMatched = lastMatched;
+          }
+        }
+
+        const matchedDisplayIndices = new Set();
+        bestMatched.forEach((eIdx) => matchedDisplayIndices.add(validExpected[eIdx].displayIdx));
+        const ratio = bestMatched.size / validExpected.length;
+        const allMatched = bestMatched.size === validExpected.length;
+        const shouldAdvance = allMatched || (ratio >= thresholdRatio && bestLastMatched) || (isFinal && ratio >= thresholdRatio);
+        return { matchedDisplayIndices, ratio, shouldAdvance };
+      }
+
+      function buildChunks(scriptText, chunkSize, preferSentenceBreaks) {
+        const words = scriptText.trim().split(/\s+/).filter(Boolean);
+        const chunks = [];
+        let i = 0;
+        while (i < words.length) {
+          let take = Math.min(chunkSize, words.length - i);
+          if (preferSentenceBreaks && take >= 3) {
+            for (let k = 1; k < take; k++) {
+              if (/[.!?]["'”’)]?$/.test(words[i + k])) {
+                take = k + 1;
+                break;
+              }
+            }
+          }
+          const slice = words.slice(i, i + take);
+          chunks.push({ words: slice, text: slice.join(' '), startWordIndex: i });
+          i += take;
+        }
+        return { chunks, totalWords: words.length };
+      }
+
+      function ensureAudioContext() {
+        if (!app.audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) app.audioCtx = new AC();
+        }
+        if (app.audioCtx && app.audioCtx.state === 'suspended') app.audioCtx.resume().catch(() => {});
+      }
+
+      function playSoftTick(freq = 660, durationMs = 55) {
+        if (!el.soundCues.checked) return;
+        try {
+          ensureAudioContext();
+          if (!app.audioCtx) return;
+          const osc = app.audioCtx.createOscillator();
+          const gain = app.audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.06, app.audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, app.audioCtx.currentTime + durationMs / 1000);
+          osc.connect(gain);
+          gain.connect(app.audioCtx.destination);
+          osc.start();
+          osc.stop(app.audioCtx.currentTime + durationMs / 1000);
+        } catch (_) {}
+      }
+
+      async function requestWakeLock() {
+        if ('wakeLock' in navigator) {
+          try { app.wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+        }
+      }
+
+      function releaseWakeLock() {
+        if (app.wakeLock) {
+          app.wakeLock.release().catch(() => {});
+          app.wakeLock = null;
+        }
+      }
+
+      function populateVoices() {
+        if (!hasTTS) return;
+        const voices = window.speechSynthesis.getVoices();
+        if (!voices.length) return;
+        app.voices = voices;
+
+        const prevSelected = el.voiceSelect.value || app.selectedVoiceURI;
+        el.voiceSelect.innerHTML = '';
+
+        const sorted = [...voices].sort((a, b) => {
+          const aEn = a.lang.toLowerCase().startsWith('en') ? 0 : 1;
+          const bEn = b.lang.toLowerCase().startsWith('en') ? 0 : 1;
+          if (aEn !== bEn) return aEn - bEn;
+          const aLoc = a.localService ? 0 : 1;
+          const bLoc = b.localService ? 0 : 1;
+          if (aLoc !== bLoc) return aLoc - bLoc;
+          return a.name.localeCompare(b.name);
+        });
+
+        const defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = 'System default voice';
+        el.voiceSelect.appendChild(defaultOpt);
+
+        sorted.forEach((v) => {
+          const opt = document.createElement('option');
+          opt.value = v.voiceURI;
+          opt.textContent = `${v.name} (${v.lang})`;
+          el.voiceSelect.appendChild(opt);
+        });
+
+        if (prevSelected && sorted.some((v) => v.voiceURI === prevSelected)) {
+          el.voiceSelect.value = prevSelected;
+        }
+      }
+
+      if (hasTTS) {
+        populateVoices();
+        window.speechSynthesis.onvoiceschanged = populateVoices;
+      }
+
+      async function startMicAnalyser() {
+        if (app.micStream) return true;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+          app.micStream = stream;
+          ensureAudioContext();
+          if (app.audioCtx) {
+            const source = app.audioCtx.createMediaStreamSource(stream);
+            const analyser = app.audioCtx.createAnalyser();
+            analyser.fftSize = 512;
+            source.connect(analyser);
+            app.analyser = analyser;
+            runMicLoop();
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function stopMicAnalyser() {
+        if (app.vadRafId) { cancelAnimationFrame(app.vadRafId); app.vadRafId = null; }
+        if (app.micStream) { app.micStream.getTracks().forEach((t) => t.stop()); app.micStream = null; }
+        app.analyser = null;
+        el.micLevelBar.style.width = '0%';
+      }
+
+      function runMicLoop() {
+        if (!app.analyser) return;
+        const data = new Uint8Array(app.analyser.fftSize);
+        const loop = () => {
+          if (!app.analyser) return;
+          app.analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          const pct = Math.min(100, Math.round(rms * 380));
+          el.micLevelBar.style.width = `${app.state === 'LISTENING' ? pct : 0}%`;
+
+          if (app.state === 'LISTENING' && el.listenMode.value === 'vad') {
+            const now = performance.now();
+            if (rms > 0.032) {
+              if (!app.vadHasSpoken) {
+                app.vadHasSpoken = true;
+                app.vadSpeechStartAt = now;
+                el.liveTranscript.innerHTML = '<span style="color:var(--success);font-weight:600;">Voice detected — keep speaking…</span>';
+              }
+              app.vadLastLoudAt = now;
+            } else if (app.vadHasSpoken) {
+              if (app.vadLastLoudAt - app.vadSpeechStartAt >= 350 && now - app.vadLastLoudAt >= 750) {
+                app.vadHasSpoken = false;
+                const chunk = app.chunks[app.currentIndex];
+                if (chunk) {
+                  app.matchedWordIndices = new Set(chunk.words.map((_, idx) => idx));
+                  renderCurrentCueWords();
+                }
+                handleCueCompleted(app.token);
+              }
+            }
+          }
+          app.vadRafId = requestAnimationFrame(loop);
+        };
+        app.vadRafId = requestAnimationFrame(loop);
+      }
+
+      function clearAllTimers() {
+        clearTimeout(app.ttsWatchdogTimer);
+        clearTimeout(app.cooldownTimer);
+        clearTimeout(app.advanceTimer);
+        clearTimeout(app.autoRepeatTimer);
+        clearTimeout(app.sttRestartTimer);
+      }
+
+      function stopRecognitionNow() {
+        if (app.recognition) {
+          try {
+            app.recognition.onresult = null;
+            app.recognition.onerror = null;
+            app.recognition.onend = null;
+            app.recognition.abort();
+          } catch (_) {}
+          app.recognition = null;
+        }
+      }
+
+      function stopSpeechNow() {
+        if (hasTTS) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+        app.utterance = null;
+      }
+
+      function setStatusUI(stateName, label, colorVar, pulse = false) {
+        app.state = stateName;
+        el.stageStatusLabel.textContent = label;
+        el.headerStateText.textContent = label;
+        el.stageDot.style.backgroundColor = `var(${colorVar})`;
+        el.headerDot.style.backgroundColor = `var(${colorVar})`;
+        el.stageStatusLabel.style.color = `var(${colorVar})`;
+
+        if (pulse) {
+          el.stageRing.style.backgroundColor = `var(${colorVar})`;
+          el.stageRing.classList.add('active');
+        } else {
+          el.stageRing.classList.remove('active');
+          el.stageRing.style.opacity = '0';
+        }
+        el.btnPause.textContent = stateName === 'PAUSED' ? '▶ Resume' : '⏸ Pause';
+      }
+
+      function renderCurrentCueWords() {
+        const chunk = app.chunks[app.currentIndex];
+        if (!chunk) return;
+        el.currentCueWords.innerHTML = '';
+        chunk.words.forEach((word, idx) => {
+          const span = document.createElement('span');
+          span.className = 'word-chip';
+          if (app.state === 'SPEAKING') span.classList.add('speaking');
+          else if (app.matchedWordIndices.has(idx)) span.classList.add('matched');
+          span.textContent = word;
+          el.currentCueWords.appendChild(span);
+        });
+        el.matchPill.textContent = `${app.matchedWordIndices.size} / ${chunk.words.length} matched`;
+      }
+
+      function renderStageMeta() {
+        const total = app.chunks.length;
+        const idx = app.currentIndex;
+        const chunk = app.chunks[idx];
+        el.stageCounter.textContent = `Cue ${Math.min(idx + 1, total)} / ${total}`;
+        el.stageWordCounter.textContent = `${chunk ? chunk.startWordIndex : app.totalWords} / ${app.totalWords} words`;
+        el.stageProgressBar.style.width = `${app.state === 'DONE' ? 100 : (total > 0 ? Math.round((idx / total) * 100) : 0)}%`;
+        el.nextCuePreview.textContent = app.chunks[idx + 1] ? app.chunks[idx + 1].text : 'End of script';
+        const modeLabels = { stt: 'Word Match', vad: 'Voice Pace', manual: 'Manual Tap' };
+        el.activeModeTag.textContent = modeLabels[el.listenMode.value] || 'Word Match';
+      }
+
+      function showBanner(msg, buttons = []) {
+        el.compatMessage.textContent = msg;
+        el.compatActions.innerHTML = '';
+        buttons.forEach(({ text, onClick }) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = text;
+          b.className = 'btn-sm';
+          b.style.background = 'var(--primary)';
+          b.style.color = 'var(--primary-fg)';
+          b.style.borderColor = 'var(--primary)';
+          b.addEventListener('click', onClick);
+          el.compatActions.appendChild(b);
+        });
+        el.compatBanner.classList.remove('hidden');
+      }
+
+      function hideBanner() {
+        el.compatBanner.classList.add('hidden');
+      }
+
+      function runCue(index, isDirectUserGesture = false) {
+        clearAllTimers();
+        stopRecognitionNow();
+        app.token += 1;
+        const myToken = app.token;
+
+        if (index >= app.chunks.length) {
+          finishScript();
+          return;
+        }
+
+        app.currentIndex = Math.max(0, index);
+        app.matchedWordIndices = new Set();
+        app.vadHasSpoken = false;
+
+        const chunk = app.chunks[app.currentIndex];
+        setStatusUI('SPEAKING', 'Speaking cue', '--primary', true);
+        renderStageMeta();
+        renderCurrentCueWords();
+        el.liveTranscript.innerHTML = '<span class="muted"><em>Mic muted while speaker reads cue…</em></span>';
+
+        if (!hasTTS) {
+          enterCooldownThenListen(myToken);
+          return;
+        }
+
+        const speakNow = () => {
+          if (myToken !== app.token) return;
+          const utt = new SpeechSynthesisUtterance(chunk.text);
+          app.utterance = utt;
+          utt.rate = parseFloat(el.speechRate.value) || 1.2;
+          utt.pitch = 1.0;
+          utt.volume = 1.0;
+
+          const chosenURI = el.voiceSelect.value;
+          if (chosenURI && app.voices.length) {
+            const voiceObj = app.voices.find((v) => v.voiceURI === chosenURI);
+            if (voiceObj) { utt.voice = voiceObj; utt.lang = voiceObj.lang; }
+          }
+
+          let settled = false;
+          const finishSpeaking = () => {
+            if (settled || myToken !== app.token) return;
+            settled = true;
+            clearTimeout(app.ttsWatchdogTimer);
+            app.utterance = null;
+            enterCooldownThenListen(myToken);
+          };
+
+          utt.onend = finishSpeaking;
+          utt.onerror = finishSpeaking;
+
+          const estimatedMs = Math.max(2200, (chunk.words.length / (2.2 * utt.rate)) * 1000 + 2600);
+          app.ttsWatchdogTimer = setTimeout(finishSpeaking, estimatedMs);
+
+          try { window.speechSynthesis.speak(utt); } catch (_) { finishSpeaking(); }
+        };
+
+        if (isDirectUserGesture) {
+          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
+          speakNow();
+        } else {
+          stopSpeechNow();
+          setTimeout(speakNow, 60);
+        }
+      }
+
+      function enterCooldownThenListen(myToken) {
+        if (myToken !== app.token) return;
+        const guardMs = parseInt(el.echoGuard.value, 10) || 350;
+        setStatusUI('COOLDOWN', 'Echo guard', '--warning', false);
+        renderCurrentCueWords();
+        app.cooldownTimer = setTimeout(() => {
+          if (myToken === app.token) startListening(myToken);
+        }, guardMs);
+      }
+
+      function startListening(myToken) {
+        if (myToken !== app.token) return;
+        setStatusUI('LISTENING', 'Listening — say it now', '--success', true);
+        renderCurrentCueWords();
+
+        const repeatSec = parseInt(el.autoRepeat.value, 10) || 0;
+        if (repeatSec > 0) {
+          app.autoRepeatTimer = setTimeout(() => {
+            if (myToken === app.token && app.state === 'LISTENING') runCue(app.currentIndex, false);
+          }, repeatSec * 1000);
+        }
+
+        const mode = el.listenMode.value;
+        if (mode === 'manual') {
+          el.liveTranscript.innerHTML = '<span class="muted">Manual mode — tap <strong>Next</strong> after you say the line.</span>';
+          return;
+        }
+
+        if (mode === 'vad') {
+          app.vadHasSpoken = false;
+          el.liveTranscript.innerHTML = '<span class="muted"><em>Listening for your voice…</em></span>';
+          startMicAnalyser().then((ok) => {
+            if (!ok && myToken === app.token) {
+              showBanner('Microphone access was denied or unavailable. Check browser permissions or switch to Manual.', [
+                {
+                  text: 'Use Manual',
+                  onClick: () => {
+                    el.listenMode.value = 'manual';
+                    hideBanner();
+                    renderStageMeta();
+                    startListening(app.token);
+                  },
+                },
+              ]);
+            }
+          });
+          return;
+        }
+
+        if (!SpeechRecognitionAPI) {
+          showBanner('This browser does not support Web Speech Recognition. Switch to Voice Pace (works on any browser with a mic) or Manual.', [
+            {
+              text: 'Use Voice Pace',
+              onClick: () => {
+                el.listenMode.value = 'vad';
+                hideBanner();
+                renderStageMeta();
+                startListening(app.token);
+              },
+            },
+            {
+              text: 'Use Manual',
+              onClick: () => {
+                el.listenMode.value = 'manual';
+                hideBanner();
+                renderStageMeta();
+                startListening(app.token);
+              },
+            },
+          ]);
+          return;
+        }
+
+        el.liveTranscript.innerHTML = '<span class="muted"><em>Listening for your words…</em></span>';
+        launchSpeechRecognition(myToken);
+      }
+
+      function launchSpeechRecognition(myToken) {
+        if (myToken !== app.token || app.state !== 'LISTENING') return;
+        stopRecognitionNow();
+
+        const rec = new SpeechRecognitionAPI();
+        app.recognition = rec;
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 3;
+
+        const voiceObj = app.voices.find((v) => v.voiceURI === el.voiceSelect.value);
+        rec.lang = (voiceObj && voiceObj.lang) || 'en-US';
+
+        let accumulatedFinal = '';
+
+        rec.onresult = (event) => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          clearTimeout(app.autoRepeatTimer);
+
+          let interim = '';
+          let newFinal = '';
+          let hasFinal = false;
+
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            if (res.isFinal) { hasFinal = true; newFinal += res[0].transcript + ' '; }
+            else { interim += res[0].transcript + ' '; }
+          }
+
+          if (newFinal) accumulatedFinal += newFinal;
+          const combined = (accumulatedFinal + interim).trim();
+          if (combined) el.liveTranscript.textContent = `"${combined}"`;
+
+          const chunk = app.chunks[app.currentIndex];
+          if (!chunk) return;
+          const threshold = (parseInt(el.matchThreshold.value, 10) || 75) / 100;
+
+          let bestEval = evaluateTranscriptMatch(chunk.words, combined, threshold, hasFinal);
+          const latest = event.results[event.results.length - 1];
+          if (latest && latest.length > 1 && !bestEval.shouldAdvance) {
+            for (let alt = 1; alt < latest.length; alt++) {
+              const altEval = evaluateTranscriptMatch(chunk.words, (accumulatedFinal + latest[alt].transcript).trim(), threshold, latest.isFinal);
+              if (altEval.shouldAdvance || altEval.matchedDisplayIndices.size > bestEval.matchedDisplayIndices.size) {
+                bestEval = altEval;
+                if (bestEval.shouldAdvance) break;
+              }
+            }
+          }
+
+          bestEval.matchedDisplayIndices.forEach((idx) => app.matchedWordIndices.add(idx));
+          renderCurrentCueWords();
+          if (bestEval.shouldAdvance) handleCueCompleted(myToken);
+        };
+
+        rec.onerror = (event) => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          if (event.error === 'no-speech' || event.error === 'aborted') return;
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            stopRecognitionNow();
+            showBanner('Microphone permission was denied. Allow mic access in your browser settings and tap Repeat.', [
+              {
+                text: 'Switch to Manual',
+                onClick: () => {
+                  el.listenMode.value = 'manual';
+                  hideBanner();
+                  renderStageMeta();
+                  startListening(app.token);
+                },
+              },
+            ]);
+          }
+        };
+
+        rec.onend = () => {
+          if (myToken !== app.token || app.state !== 'LISTENING') return;
+          app.sttRestartTimer = setTimeout(() => {
+            if (myToken === app.token && app.state === 'LISTENING') launchSpeechRecognition(myToken);
+          }, 160);
+        };
+
+        try { rec.start(); } catch (_) {
+          app.sttRestartTimer = setTimeout(() => {
+            if (myToken === app.token && app.state === 'LISTENING') launchSpeechRecognition(myToken);
+          }, 250);
+        }
+      }
+
+      function handleCueCompleted(myToken) {
+        if (myToken !== app.token) return;
+        clearAllTimers();
+        stopRecognitionNow();
+        setStatusUI('ADVANCING', 'Matched! Next cue…', '--success', false);
+        playSoftTick(740, 55);
+        const nextDelayMs = parseInt(el.nextDelay.value, 10) || 0;
+        app.advanceTimer = setTimeout(() => {
+          if (myToken === app.token) runCue(app.currentIndex + 1, false);
+        }, nextDelayMs);
+      }
+
+      function finishScript() {
+        clearAllTimers();
+        stopRecognitionNow();
+        stopSpeechNow();
+        stopMicAnalyser();
+        releaseWakeLock();
+        setStatusUI('DONE', 'Script complete', '--success', false);
+        el.stageProgressBar.style.width = '100%';
+        el.stageCounter.textContent = `Done · ${app.chunks.length} / ${app.chunks.length} cues`;
+        el.stageWordCounter.textContent = `${app.totalWords} / ${app.totalWords} words`;
+        el.currentCueWords.innerHTML = '<span style="color:var(--success);">All done! Great take.</span>';
+        el.liveTranscript.innerHTML = '<span class="muted">Tap <strong>Repeat</strong> to redo the last cue, or <strong>Edit Script</strong> for another take.</span>';
+        el.nextCuePreview.textContent = 'Finished';
+        playSoftTick(880, 90);
+      }
+
+      function escapeHtml(str) {
+        return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+
+      function refreshScriptPreview() {
+        const size = parseInt(el.chunkSize.value, 10) || 5;
+        const { chunks, totalWords } = buildChunks(el.scriptInput.value, size, el.sentenceBreaks.checked);
+        app.chunks = chunks;
+        app.totalWords = totalWords;
+        if (app.startIndex >= chunks.length) app.startIndex = 0;
+
+        const estMin = totalWords / 110;
+        const estText = totalWords === 0 ? '' : ` · ~${estMin < 1 ? `${Math.max(5, Math.round(estMin * 60))}s` : `${estMin.toFixed(1)} min`}`;
+        el.scriptStats.textContent = `${totalWords} word${totalWords === 1 ? '' : 's'} · ${chunks.length} cue${chunks.length === 1 ? '' : 's'}${estText}`;
+        el.cueCountPill.textContent = `${chunks.length} cue${chunks.length === 1 ? '' : 's'}`;
+
+        if (app.startIndex > 0) {
+          el.startFromIndicator.classList.remove('hidden');
+          el.startFromLabel.textContent = `Starting at cue ${app.startIndex + 1}`;
+          el.btnStartLabel.textContent = `Start from Cue ${app.startIndex + 1}`;
+        } else {
+          el.startFromIndicator.classList.add('hidden');
+          el.btnStartLabel.textContent = 'Start Voice Prompter';
+        }
+
+        el.btnStart.disabled = chunks.length === 0;
+        el.btnStart.style.opacity = chunks.length === 0 ? '0.5' : '1';
+
+        el.cuePreviewList.innerHTML = '';
+        if (!chunks.length) {
+          el.cuePreviewList.innerHTML = '<p class="small muted">Paste a script above to see your 5-word voice cues.</p>';
+          return;
+        }
+
+        chunks.forEach((c, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `cue-item${idx === app.startIndex ? ' selected' : ''}`;
+          btn.innerHTML = `<span class="mono cue-num">${idx + 1}.</span><span class="cue-text">${escapeHtml(c.text)}</span>`;
+          btn.addEventListener('click', () => { app.startIndex = idx; refreshScriptPreview(); });
+          el.cuePreviewList.appendChild(btn);
+        });
+
+        saveSettings();
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            script: el.scriptInput.value,
+            chunkSize: el.chunkSize.value,
+            speechRate: el.speechRate.value,
+            voiceURI: el.voiceSelect.value,
+            listenMode: el.listenMode.value,
+            echoGuard: el.echoGuard.value,
+            matchThreshold: el.matchThreshold.value,
+            nextDelay: el.nextDelay.value,
+            autoRepeat: el.autoRepeat.value,
+            soundCues: el.soundCues.checked,
+            sentenceBreaks: el.sentenceBreaks.checked,
+          }));
+        } catch (_) {}
+      }
+
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) { el.scriptInput.value = SAMPLE_SCRIPT; return; }
+          const d = JSON.parse(raw);
+          el.scriptInput.value = typeof d.script === 'string' && d.script.trim() ? d.script : SAMPLE_SCRIPT;
+          if (d.chunkSize) el.chunkSize.value = d.chunkSize;
+          if (d.speechRate) el.speechRate.value = d.speechRate;
+          if (d.voiceURI) app.selectedVoiceURI = d.voiceURI;
+          if (d.listenMode) el.listenMode.value = d.listenMode;
+          if (d.echoGuard) el.echoGuard.value = d.echoGuard;
+          if (d.matchThreshold) el.matchThreshold.value = d.matchThreshold;
+          if (d.nextDelay) el.nextDelay.value = d.nextDelay;
+          if (d.autoRepeat) el.autoRepeat.value = d.autoRepeat;
+          if (typeof d.soundCues === 'boolean') el.soundCues.checked = d.soundCues;
+          if (typeof d.sentenceBreaks === 'boolean') el.sentenceBreaks.checked = d.sentenceBreaks;
+        } catch (_) {
+          el.scriptInput.value = SAMPLE_SCRIPT;
+        }
+      }
+
+      function syncSliderLabels() {
+        el.chunkSizeVal.textContent = `${el.chunkSize.value} words`;
+        el.speechRateVal.textContent = `${parseFloat(el.speechRate.value).toFixed(2).replace(/\.00$/, '.0')}×`;
+        el.echoGuardVal.textContent = `${el.echoGuard.value} ms`;
+        el.matchThresholdVal.textContent = `${el.matchThreshold.value}%`;
+        el.nextDelayVal.textContent = `${el.nextDelay.value} ms`;
+      }
+
+      function startSession() {
+        if (!app.chunks.length) return;
+        hideBanner();
+        ensureAudioContext();
+        requestWakeLock();
+        el.setupView.classList.add('hidden');
+        el.stageView.classList.remove('hidden');
+        if (el.listenMode.value !== 'manual') startMicAnalyser();
+        runCue(app.startIndex, true);
+      }
+
+      function stopSession() {
+        app.token += 1;
+        clearAllTimers();
+        stopRecognitionNow();
+        stopSpeechNow();
+        stopMicAnalyser();
+        releaseWakeLock();
+        setStatusUI('IDLE', 'Ready', '--muted', false);
+        el.stageView.classList.add('hidden');
+        el.setupView.classList.remove('hidden');
+      }
+
+      function togglePause() {
+        if (app.state === 'DONE') { runCue(0, true); return; }
+        if (app.state === 'PAUSED') {
+          runCue(app.currentIndex, true);
+        } else {
+          app.token += 1;
+          clearAllTimers();
+          stopRecognitionNow();
+          stopSpeechNow();
+          setStatusUI('PAUSED', 'Paused', '--warning', false);
+          el.liveTranscript.innerHTML = '<span class="muted">Paused. Tap <strong>Resume</strong> to hear this cue again.</span>';
+        }
+      }
+
+      function simulateSpeakingCurrentCue() {
+        if (app.state === 'DONE') return;
+        const chunk = app.chunks[app.currentIndex];
+        if (!chunk) return;
+        if (app.state === 'SPEAKING' || app.state === 'COOLDOWN') {
+          app.token += 1;
+          clearAllTimers();
+          stopSpeechNow();
+          setStatusUI('LISTENING', 'Listening — say it now', '--success', true);
+        }
+        const myToken = app.token;
+        app.matchedWordIndices = new Set();
+        renderCurrentCueWords();
+        let step = 0;
+        const words = chunk.words;
+        const tick = () => {
+          if (myToken !== app.token) return;
+          if (step < words.length) {
+            app.matchedWordIndices.add(step);
+            el.liveTranscript.textContent = `"${words.slice(0, step + 1).join(' ')}"`;
+            renderCurrentCueWords();
+            step += 1;
+            setTimeout(tick, 220);
+          } else {
+            handleCueCompleted(myToken);
+          }
+        };
+        tick();
+      }
+
+      el.scriptInput.addEventListener('input', refreshScriptPreview);
+      el.chunkSize.addEventListener('input', () => { syncSliderLabels(); refreshScriptPreview(); });
+      el.sentenceBreaks.addEventListener('change', refreshScriptPreview);
+      [el.speechRate, el.echoGuard, el.matchThreshold, el.nextDelay].forEach((i) => i.addEventListener('input', () => { syncSliderLabels(); saveSettings(); }));
+      [el.voiceSelect, el.listenMode, el.autoRepeat, el.soundCues].forEach((i) => i.addEventListener('change', saveSettings));
+
+      el.btnLoadSample.addEventListener('click', () => { el.scriptInput.value = SAMPLE_SCRIPT; app.startIndex = 0; refreshScriptPreview(); });
+      el.btnClearScript.addEventListener('click', () => { el.scriptInput.value = ''; app.startIndex = 0; refreshScriptPreview(); el.scriptInput.focus(); });
+      el.btnResetStart.addEventListener('click', () => { app.startIndex = 0; refreshScriptPreview(); });
+
+      el.btnTestVoice.addEventListener('click', () => {
+        if (!hasTTS) { showBanner('Your browser does not support Speech Synthesis.'); return; }
+        stopSpeechNow();
+        const utt = new SpeechSynthesisUtterance(app.chunks[app.startIndex]?.text || 'Here are your first five words.');
+        app.utterance = utt;
+        utt.rate = parseFloat(el.speechRate.value) || 1.2;
+        const v = app.voices.find((x) => x.voiceURI === el.voiceSelect.value);
+        if (v) utt.voice = v;
+        window.speechSynthesis.speak(utt);
+      });
+
+      el.btnStart.addEventListener('click', startSession);
+      el.btnBackEdit.addEventListener('click', stopSession);
+      el.btnStop.addEventListener('click', stopSession);
+      el.btnPrev.addEventListener('click', () => runCue(Math.max(0, app.currentIndex - 1), true));
+      el.btnRepeat.addEventListener('click', () => runCue(app.currentIndex, true));
+      el.btnPause.addEventListener('click', togglePause);
+      el.btnNext.addEventListener('click', () => runCue(app.currentIndex + 1, true));
+      el.btnSimulate.addEventListener('click', simulateSpeakingCurrentCue);
+      el.compatDismiss.addEventListener('click', hideBanner);
+
+      window.addEventListener('keydown', (e) => {
+        if (el.stageView.classList.contains('hidden')) return;
+        if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+        if (e.code === 'Space' || e.code === 'ArrowRight') { e.preventDefault(); runCue(app.currentIndex + 1, true); }
+        else if (e.code === 'ArrowLeft') { e.preventDefault(); runCue(Math.max(0, app.currentIndex - 1), true); }
+        else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); runCue(app.currentIndex, true); }
+        else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); togglePause(); }
+        else if (e.code === 'Escape') { e.preventDefault(); stopSession(); }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && app.state !== 'IDLE' && app.state !== 'DONE') requestWakeLock();
+      });
+
+      loadSettings();
+      syncSliderLabels();
+      refreshScriptPreview();
+      if (!SpeechRecognitionAPI && el.listenMode.value === 'stt') el.listenMode.value = 'vad';
+    })();
+  </script>
+</body>
+</html>
