@@ -739,9 +739,9 @@
             <div class="field">
               <div class="row-between small">
                 <label for="next-delay" class="muted">Pause before next cue</label>
-                <span id="next-delay-val" class="mono">250 ms</span>
+                <span id="next-delay-val" class="mono">750 ms</span>
               </div>
-              <input id="next-delay" type="range" min="0" max="1000" step="50" value="250" />
+              <input id="next-delay" type="range" min="0" max="2000" step="50" value="750" />
             </div>
 
             <div class="field">
@@ -1928,7 +1928,7 @@
 
       function saveSettings() {
         try {
-          localStorage.setItem('echocue_state_v2', JSON.stringify({
+          localStorage.setItem('echocue_state_v3', JSON.stringify({
             script: el.scriptInput.value,
             splitMode: el.splitMode.value,
             chunkSize: el.chunkSize.value,
@@ -1946,22 +1946,31 @@
 
       function loadSettings() {
         try {
-          const rawV2 = localStorage.getItem('echocue_state_v2');
-          if (!rawV2) {
-            // Migrate saved script from v1 while adopting the new Smart + Relaxed defaults
-            const rawV1 = localStorage.getItem(STORAGE_KEY);
-            if (rawV1) {
-              const old = JSON.parse(rawV1);
+          const rawV3 = localStorage.getItem('echocue_state_v3');
+          if (!rawV3) {
+            // Migrate saved script & preferences from v2 (or v1) while applying the new 750ms next-cue delay
+            const rawPrev = localStorage.getItem('echocue_state_v2') || localStorage.getItem(STORAGE_KEY);
+            if (rawPrev) {
+              const old = JSON.parse(rawPrev);
               el.scriptInput.value = typeof old.script === 'string' && old.script.trim() ? old.script : SAMPLE_SCRIPT;
-              if (old.voiceURI) app.selectedVoiceURI = old.voiceURI;
+              if (old.splitMode && ['smart', 'sentences', 'words'].includes(old.splitMode)) el.splitMode.value = old.splitMode;
+              if (old.chunkSize) el.chunkSize.value = old.chunkSize;
               if (old.speechRate) el.speechRate.value = old.speechRate;
+              if (old.voiceURI) app.selectedVoiceURI = old.voiceURI;
+              if (old.listenMode) el.listenMode.value = old.listenMode;
               if (old.echoGuard) el.echoGuard.value = old.echoGuard;
+              if (old.matchThreshold) el.matchThreshold.value = old.matchThreshold;
+              if (old.autoRepeat) el.autoRepeat.value = old.autoRepeat;
+              if (typeof old.soundCues === 'boolean') el.soundCues.checked = old.soundCues;
+              // Add +500ms if they were on the old 250ms default (or keep their custom higher value)
+              const prevDelay = parseInt(old.nextDelay, 10);
+              el.nextDelay.value = !isNaN(prevDelay) && prevDelay > 250 ? String(Math.min(2000, prevDelay + 500)) : '750';
               return;
             }
             el.scriptInput.value = SAMPLE_SCRIPT;
             return;
           }
-          const d = JSON.parse(rawV2);
+          const d = JSON.parse(rawV3);
           el.scriptInput.value = typeof d.script === 'string' && d.script.trim() ? d.script : SAMPLE_SCRIPT;
           if (d.splitMode && ['smart', 'sentences', 'words'].includes(d.splitMode)) {
             el.splitMode.value = d.splitMode;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'echocue-v5';
+const CACHE_NAME = 'echocue-v6';
 const ASSETS = [
   './',
   './index.html',
